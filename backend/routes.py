@@ -44,7 +44,7 @@ def count():
 
 @app.get("/song")
 def get_songs():
-    return jsonify(list(collection.find({}, {"_id": 0}).sort("id", 1))), 200
+    return jsonify(songs=list(collection.find({}, {"_id": 0}).sort("id", 1))), 200
 
 @app.get("/song/<int:id>")
 def get_song(id):
@@ -78,7 +78,8 @@ def update_song(id):
         result = collection.update_one({"id": id}, {"$set": changes})
         if not result.matched_count:
             return jsonify(message="Song not found"), 404
-    return get_song(id)
+    response, status = get_song(id)
+    return response, 201 if status == 200 else status
 
 @app.delete("/song/<int:id>")
 def delete_song(id):
