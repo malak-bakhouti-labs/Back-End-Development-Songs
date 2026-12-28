@@ -1,0 +1,63 @@
+name: Songs integration tests
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      MONGODB_URI: mongodb://127.0.0.1:27017
+      MONGODB_DATABASE: songs_ci
+      SONGS_SEED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: python -m pip install Flask==3.0.3 pymongo==4.10.1 pytest requests
+      - name: Run service and capture HTTP evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m flask --app app run --host 127.0.0.1 --port 5000 > /tmp/songs.log 2>&1 &
+          trap 'cat /tmp/songs.log' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:5000/health; then break; fi
+            sleep 1
+          done
+          (
+            set -x
+            curl -fsS -i -w '\n' http://127.0.0.1:5000/health
+          ) 2>&1 | tee evidence/songs-ex1-health-curl
+          curl -fsS -i -X POST -H 'Content-Type: application/json' -d '{"id":999,"title":"Capstone demo","lyrics":"Original test text"}' http://127.0.0.1:5000/song
+          (
+            set -x
+            curl -fsS -i -w '\n' http://127.0.0.1:5000/song
+            curl -fsS -i -w '\n' http://127.0.0.1:5000/song/999
+          ) 2>&1 | tee evidence/songs-ex2-get-song-curl
+          (
+            set -x
+            curl -fsS -i -X PUT -H 'Content-Type: application/json' -d '{"title":"Capstone demo updated"}' http://127.0.0.1:5000/song/999
+            curl -fsS -i -w '\n' http://127.0.0.1:5000/song/999
+          ) 2>&1 | tee evidence/songs-ex5-put-song-passing
+          (
+            set -x
+            curl -fsS -i -X DELETE http://127.0.0.1:5000/song/999
+            test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5000/song/999)" = 404
+          ) 2>&1 | tee evidence/songs-ex6-delete-song-passing
+      - uses: actions/upload-artifact@v4
+        with:
+          name: songs-http-evidence
+          path: evidence/
